@@ -7,44 +7,58 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Photo Pins">
-<meta name="theme-color" content="#262b33">
+<meta name="theme-color" content="#1f2328">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<title>Drawing Photo Pins</title>
+<link rel="icon" type="image/png" href="icon-192.png">
+<title>NADC Site Photo Pins</title>
 <style>/*CSS*/</style>
 </head>
 <body>
 
 <!-- ================= HOME ================= -->
 <div id="home">
-  <h1>📍 Drawing Photo Pins</h1>
-  <div class="sub">Open a drawing set, drop a pin where you stood, attach the photos you took there.</div>
-  <div class="home-actions">
-    <button class="btn primary" id="btnNew">+ New project from drawing PDFs…</button>
-    <button class="btn" id="btnOpenFile">Open a backup (.dpins)…</button>
-    <button class="btn" id="btnHelpHome">How it works</button>
+  <div class="homebar"><div class="brand"><span class="logo-wrap"><img class="logo" src="/*LOGO*/" alt="North American Dismantling Corp."></span><span class="appname">Site Photo Pins</span></div></div>
+  <div class="homebody">
+    <div class="hero">
+      <h1>Site photos, pinned to the drawings</h1>
+      <div class="sub">Open a drawing set, tap where you're standing, take the photo. Export one PDF for the office.</div>
+      <div class="home-actions">
+        <button class="btn primary" id="btnNew">+ New project from drawing PDFs</button>
+        <button class="btn" id="btnOpenFile">Open a backup (.dpins)</button>
+        <button class="btn" id="btnHelpHome">How it works</button>
+      </div>
+      <div id="drop-home">On a computer you can also drop drawing PDFs or a .dpins backup here</div>
+    </div>
+    <h3>Projects on this device</h3>
+    <div class="plist" id="plist"></div>
+    <div class="version">North American Dismantling Corp. · internal use · v__VERSION__</div>
   </div>
-  <div id="drop-home">On a computer you can also drop drawing PDFs or a .dpins project file here</div>
-  <h3>Projects on this computer</h3>
-  <div class="plist" id="plist"></div>
 </div>
 
 <!-- ================= WORKSPACE ================= -->
 <div id="workspace" hidden>
   <header>
-    <button class="btn" id="btnHome" title="Back to projects">⌂</button>
+    <button class="btn" id="btnHome" title="All projects">⌂</button>
     <button class="btn" id="btnDrawer" title="Sheets and pins list">☰</button>
-    <input id="projName" spellcheck="false" title="Project name">
+    <div class="brand"><span class="logo-wrap"><img class="logo" src="/*LOGO*/" alt="NADC"></span></div>
+    <input id="projName" spellcheck="false" title="Project name (tap to rename)">
+    <span class="spacer"></span>
+    <button class="btn" id="btnPin" title="Add a pin (P)">📍 <span class="lbl">Add pin</span></button>
+    <button class="btn" id="btnGps" title="Show where you are on the drawing">🛰 <span class="lbl">GPS</span></button>
+    <button class="btn" id="btnFit" title="Fit sheet to window (F)">⤢ <span class="lbl">Fit</span></button>
     <span class="sep"></span>
-    <button class="btn" id="btnAddDraw" title="Add more drawing PDFs">+ Drawings</button>
-    <button class="btn" id="btnPin" title="Add a pin (P)">📍 Add pin</button>
-    <button class="btn" id="btnFit" title="Fit sheet to window (F)">Fit</button>
-    <button class="btn" id="btnGps" title="Show where you are on the drawing">🛰 GPS</button>
-    <span class="sep"></span>
-    <button class="btn primary" id="btnPdf" title="Save one PDF with the drawings, pins and photos">📄 Save PDF</button>
-    <button class="btn" id="btnSave" title="Back up the editable project (opens only in this app)">💾 Back up</button>
+    <button class="btn cta" id="btnPdf" title="Save one PDF with the drawings, pins and photos">📄 <span class="lbl">Save PDF</span></button>
     <span id="saveState"></span>
-    <button class="btn" id="btnHelp">?</button>
+    <div class="menuwrap">
+      <button class="btn" id="btnMore" title="More">⋯</button>
+      <div id="moreMenu" hidden>
+        <button id="btnAddDraw">➕ <span>Add drawings<span class="mh">More PDF sheets for this project</span></span></button>
+        <button id="btnSave">💾 <span>Back up project<span class="mh">Editable .dpins file, opens only in this app</span></span></button>
+        <hr>
+        <button id="btnHelp">❔ <span>How it works</span></button>
+      </div>
+    </div>
   </header>
   <aside id="left">
     <div class="tabs"><button id="tabSheets" class="on">Sheets</button><button id="tabPins">Pins</button></div>

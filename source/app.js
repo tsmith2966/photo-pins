@@ -781,8 +781,7 @@ function gpsPanelHtml(sh) {
   const cur = sh.ftPerUnit ? sh.ftPerUnit * 72 : null;
   const opt = (v, l) => `<option value="${v}" ${cur && Math.abs(cur - v) < 1e-6 ? 'selected' : ''}>${esc(l)}</option>`;
   const known = [...ARCH_SCALES, ...ENG_SCALES].some(([v]) => cur && Math.abs(cur - v) < 1e-6);
-  return `
-    <h3 style="margin-top:22px">🛰 GPS location</h3>
+  return `<details class="gpsbox" ${gps.on || sh.anchor ? 'open' : ''}><summary>🛰 GPS location setup ${gpsReady(sh) ? '<span class="ok">✓ ready</span>' : ''}</summary>
     <div class="hint">Set it up once per sheet. Needs an iPad with cellular (Wi-Fi-only iPads have no GPS). Expect ±15 to 30 ft outdoors; it gets poor inside buildings.</div>
     <label>1. Drawing scale ${sh.ftPerUnit ? '✓' : ''}</label>
     ${isPdf ? `<select id="gScale" class="sel">
@@ -801,7 +800,7 @@ function gpsPanelHtml(sh) {
     <label>3. Starting point ${sh.anchor ? '✓' : ''}</label>
     <button class="btn primary" id="gAnchor">📍 ${sh.anchor ? 'Reset: I\'m standing here' : 'Set: I\'m standing here'}</button>
     <div class="hint" style="margin-top:4px">${sh.anchor ? `Set ${esc(fmtDate(sh.anchor.t))} (GPS ±${fmtFt(sh.anchor.acc * FT_PER_M)}). If the dot drifts, stand somewhere you can find on the drawing and reset it.` : 'Stand at a spot you can find on the drawing (a corner, door, column), tap this, then tap that spot.'}</div>
-    <div class="row" style="margin-top:12px">${gps.on ? `<button class="btn" id="gStop">Turn GPS off</button><button class="btn ${gps.follow ? 'on' : ''}" id="gFollow">Follow me</button>` : `<button class="btn" id="gStart" ${gpsReady(sh) ? '' : 'disabled'}>Turn GPS on</button>`}</div>`;
+    <div class="row" style="margin-top:12px">${gps.on ? `<button class="btn" id="gStop">Turn GPS off</button><button class="btn ${gps.follow ? 'on' : ''}" id="gFollow">Follow me</button>` : `<button class="btn" id="gStart" ${gpsReady(sh) ? '' : 'disabled'}>Turn GPS on</button>`}</div></details>`;
 }
 function wireGpsPanel(sh) {
   if ($('#gScale')) $('#gScale').onchange = e => {
@@ -1167,7 +1166,7 @@ async function exportPdf() {
   try {
     const { PDFDocument, StandardFonts, rgb, PDFName, degrees } = await getPdfLib();
     const out = await PDFDocument.create();
-    out.setTitle(P.name + ' - photo log'); out.setCreator('Drawing Photo Pins'); out.setCreationDate(new Date());
+    out.setTitle(P.name + ' - site photo log'); out.setAuthor('North American Dismantling Corp.'); out.setCreator('NADC Site Photo Pins'); out.setCreationDate(new Date());
     const font = await out.embedFont(StandardFonts.Helvetica), bold = await out.embedFont(StandardFonts.HelveticaBold);
     const orange = rgb(0.85, 0.47, 0.02), blue = rgb(0.15, 0.39, 0.92), grey = rgb(0.4, 0.4, 0.4), white = rgb(1, 1, 1), dark = rgb(0.1, 0.1, 0.1);
     const LW = 792, LH = 612, M = 36;
@@ -1176,13 +1175,21 @@ async function exportPdf() {
     const nPh = pins.reduce((a, p) => a + p.photos.length, 0);
 
     // ---- cover / index ----
+    const brandRed = rgb(0.757, 0.008, 0.188), sheetPages = new Set();
+    let logo = null;
+    try { logo = await out.embedPng(await (await fetch($('.logo').src)).arrayBuffer()); } catch (e) { console.warn('logo', e); }
     let cover = out.addPage([LW, LH]);
-    cover.drawText(winAnsi(P.name), { x: M, y: LH - M - 22, size: 22, font: bold });
-    cover.drawText(winAnsi(`Photo log - ${pins.length} location${pins.length !== 1 ? 's' : ''}, ${nPh} photo${nPh !== 1 ? 's' : ''} - created ${fmtDate(Date.now())}`), { x: M, y: LH - M - 42, size: 11, font, color: grey });
-    cover.drawText('Click a pin on a drawing, or a line below, to jump to its photos. Each photo page links back to the drawing.', { x: M, y: LH - M - 58, size: 10, font, color: grey });
-    let y = LH - M - 90;
+    let cy0 = LH - M;
+    if (logo) { const lh = 34, lw = logo.width * lh / logo.height; cover.drawImage(logo, { x: M, y: cy0 - lh, width: lw, height: lh }); cy0 -= lh + 14; }
+    cover.drawRectangle({ x: M, y: cy0, width: LW - 2 * M, height: 2, color: brandRed });
+    cover.drawText('SITE PHOTO LOG', { x: M, y: cy0 - 20, size: 10, font: bold, color: brandRed });
+    cover.drawText(winAnsi(P.name), { x: M, y: cy0 - 44, size: 22, font: bold });
+    cover.drawText(winAnsi(`${pins.length} location${pins.length !== 1 ? 's' : ''}, ${nPh} photo${nPh !== 1 ? 's' : ''} - created ${fmtDate(Date.now())}`), { x: M, y: cy0 - 62, size: 11, font, color: grey });
+    cover.drawText('Click a pin on a drawing, or a line below, to jump to its photos. Each photo page links back to the drawing.', { x: M, y: cy0 - 78, size: 10, font, color: grey });
+    let y = cy0 - 108;
+    cover.drawText('PIN', { x: M, y: y + 18, size: 8, font: bold, color: grey }); cover.drawText('SHEET', { x: M + 380, y: y + 18, size: 8, font: bold, color: grey });
     for (const p of pins) {
-      if (y < M + 10) { cover = out.addPage([LW, LH]); y = LH - M - 10; }
+      if (y < M + 20) { cover = out.addPage([LW, LH]); y = LH - M - 10; }
       cover.drawText(winAnsi(`#${p.no}   ${p.title || 'Untitled'}`), { x: M, y, size: 11, font: bold, color: blue });
       cover.drawText(winAnsi(`${sheetById(p.sheetId)?.name || ''}     ${p.photos.length} photo${p.photos.length !== 1 ? 's' : ''}`), { x: M + 380, y, size: 11, font });
       links.push({ page: cover, rect: [M, y - 4, LW - M, y + 12], to: () => pinFirstPage.get(p.id) });
@@ -1211,6 +1218,7 @@ async function exportPdf() {
         pg = out.addPage([sh.w, sh.h]); pg.drawImage(img, { x: 0, y: 0, width: sh.w, height: sh.h });
         toPdf = (x, y) => [x, sh.h - y];
       }
+      sheetPages.add(pg);
       const R = Math.max(sh.w, sh.h) / 130;
       for (const p of shPins) {
         const px = p.x * sh.w, py = p.y * sh.h, [cx, cy] = toPdf(px, py);
@@ -1228,8 +1236,6 @@ async function exportPdf() {
         links.push({ page: pg, rect: [cx - R * 1.6, cy - R * 1.6, cx + R * 1.6, cy + R * 1.6], to: () => pinFirstPage.get(p.id) });
         pinSheetPage.set(p.id, pg);
       }
-      // sheet label for the index
-      pg.drawText(winAnsi(`${sh.name} - ${shPins.length} photo pin${shPins.length !== 1 ? 's' : ''} (click a pin)`), { ...(() => { const [x, y] = toPdf(sh.w * 0.01, sh.h * 0.015 + R); const [ax, ay] = toPdf(sh.w * 0.01 + 1, sh.h * 0.015 + R); return { x, y, rotate: degrees(Math.atan2(ay - y, ax - x) * 180 / Math.PI) }; })(), size: R * 0.9, font: bold, color: blue });
     }
 
     // ---- a page (or more) per pin ----
@@ -1238,6 +1244,7 @@ async function exportPdf() {
       const sh = sheetById(p.sheetId);
       const head = (page, cont) => {
         page.drawText(winAnsi(`#${p.no}  ${p.title || 'Untitled'}${cont ? '  (continued)' : ''}`), { x: M, y: LH - M - 16, size: 17, font: bold });
+        page.drawRectangle({ x: M, y: LH - M - 41, width: LW - 2 * M, height: 1.5, color: brandRed });
         page.drawText(winAnsi(`${sh.name}${p.dir != null ? ` - facing ${Math.round(p.dir)} deg on the sheet` : ''} - pinned ${fmtDate(p.created)}`), { x: M, y: LH - M - 33, size: 9.5, font, color: grey });
         const back = '< Back to drawing', bw = font.widthOfTextAtSize(back, 11);
         page.drawText(back, { x: LW - M - bw, y: LH - M - 14, size: 11, font, color: blue });
@@ -1245,7 +1252,7 @@ async function exportPdf() {
       };
       const page = out.addPage([LW, LH]); pinFirstPage.set(p.id, page); head(page, false);
       // left column: locator map + notes
-      const colW = 250, top = LH - M - 48;
+      const colW = 250, top = LH - M - 52;
       const loc = await locatorCanvas(sh, p, 750, 600, 0.3);
       const locImg = await out.embedJpg(await canvasJpeg(loc, 0.88)); freeCanvas(loc);
       const locH = colW * 600 / 750;
@@ -1264,12 +1271,12 @@ async function exportPdf() {
       };
       const rx = M + colW + 18, rw = LW - M - rx;
       if (!p.photos.length) page.drawText('No photos on this pin.', { x: rx, y: top - 20, size: 11, font, color: grey });
-      else await photoBox(page, p.photos[0], rx, top, rw, top - M);
+      else await photoBox(page, p.photos[0], rx, top, rw, top - M - 10);
       for (let i = 1; i < p.photos.length; i += 2) {
         const pg = out.addPage([LW, LH]); head(pg, true);
         const bw = (LW - 2 * M - 18) / 2;
-        await photoBox(pg, p.photos[i], M, top, bw, top - M);
-        if (p.photos[i + 1]) await photoBox(pg, p.photos[i + 1], M + bw + 18, top, bw, top - M);
+        await photoBox(pg, p.photos[i], M, top, bw, top - M - 10);
+        if (p.photos[i + 1]) await photoBox(pg, p.photos[i + 1], M + bw + 18, top, bw, top - M - 10);
       }
     }
 
@@ -1281,6 +1288,16 @@ async function exportPdf() {
       if (!annots) { annots = out.context.obj([]); l.page.node.set(PDFName.of('Annots'), annots); }
       annots.push(annot);
     }
+    // footer on every page except the drawings themselves: logo, project, page x of y
+    const all = out.getPages(), total = all.length;
+    all.forEach((pg, i) => {
+      if (sheetPages.has(pg)) return;
+      const { width } = pg.getSize();
+      pg.drawRectangle({ x: M, y: 26, width: width - 2 * M, height: 0.75, color: rgb(0.85, 0.86, 0.88) });
+      if (logo) { const lh = 11, lw = logo.width * lh / logo.height; pg.drawImage(logo, { x: M, y: 11, width: lw, height: lh }); }
+      const right = winAnsi(`${P.name}  |  Page ${i + 1} of ${total}`), rw = font.widthOfTextAtSize(right, 8);
+      pg.drawText(right, { x: width - M - rw, y: 13, size: 8, font, color: grey });
+    });
     const bytes = await out.save();
     deliverFile(new Blob([bytes], { type: 'application/pdf' }), `${safeName(P.name)} - photo log.pdf`, 'Your PDF');
   } catch (e) { console.error(e); toast('Could not build the PDF: ' + e.message, 10000); }
@@ -1304,7 +1321,7 @@ async function showHome() {
   const list = (await DB.listProjects()).sort((a, b) => b.updated - a.updated);
   $('#plist').innerHTML = list.length ? list.map(p => {
     const ph = p.pins.reduce((a, x) => a + x.photos.length, 0);
-    return `<div class="pcard" data-id="${p.id}"><div class="info"><span class="nm">${esc(p.name)}</span>
+    return `<div class="pcard" data-id="${p.id}"><div class="ic">📐</div><div class="info"><span class="nm">${esc(p.name)}</span>
       <span class="hint">${p.sheets.length} sheet${p.sheets.length !== 1 ? 's' : ''} · ${p.pins.length} pin${p.pins.length !== 1 ? 's' : ''} · ${ph} photo${ph !== 1 ? 's' : ''} · edited ${esc(fmtDate(p.updated))}</span></div>
       <button class="btn" data-open>Open</button><button class="btn danger" data-del title="Delete from this computer">Delete</button></div>`;
   }).join('') : `<div class="hint">No projects yet. Start one with your drawing PDFs.</div>`;
@@ -1357,7 +1374,10 @@ $('#btnPin').onclick = () => {
 $('#btnFit').onclick = () => fit();
 $('#btnSave').onclick = () => saveProjectFile();
 $('#btnPdf').onclick = exportPdf;
-$('#btnHelp').onclick = $('#btnHelpHome').onclick = () => $('#help').showModal();
+$('#btnHelp').onclick = $('#btnHelpHome').onclick = () => { $('#moreMenu').hidden = true; $('#help').showModal(); };
+$('#btnMore').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = !$('#moreMenu').hidden; };
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.menuwrap')) $('#moreMenu').hidden = true; });
+$('#moreMenu').addEventListener('click', () => { $('#moreMenu').hidden = true; });
 dropZone($('#drop-home'), files => {
   const proj = files.find(f => /\.dpins$/i.test(f.name));
   if (proj) importProjectFile(proj); else newProject(files);

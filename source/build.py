@@ -10,10 +10,11 @@ assert '</script' not in js
 h=h.replace('/*CSS*/',open(f'{src}/style.css').read())
 h=h.replace('/*PDFJS_LIB*/',b64(f'{pdfjs}/pdf.min.mjs')).replace('/*PDFJS_WORKER*/',b64(f'{pdfjs}/pdf.worker.min.mjs'))
 h=h.replace('/*PDFLIB*/',b64('/tmp/pdflib/package/dist/pdf-lib.min.js'))
+h=h.replace('/*LOGO*/','data:image/png;base64,'+b64(f'{src}/logo.png')).replace('__VERSION__',VERSION)
 h=h.replace('/*APPJS*/',js)
 open(f'{out}/index.html','w').write(h)
-json.dump({"name":"Drawing Photo Pins","short_name":"Photo Pins","start_url":"./","scope":"./","display":"standalone","orientation":"any",
-  "background_color":"#1d2127","theme_color":"#262b33",
+json.dump({"name":"NADC Site Photo Pins","short_name":"Photo Pins","start_url":"./","scope":"./","display":"standalone","orientation":"any",
+  "background_color":"#f3f4f6","theme_color":"#1f2328",
   "icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]},
   open(f'{out}/manifest.webmanifest','w'), indent=1)
 open(f'{out}/sw.js','w').write(f"""const CACHE='photo-pins-{VERSION}';
@@ -34,13 +35,6 @@ self.addEventListener('fetch',e=>{{
   }}));
 }});
 """)
-def icon(n):
-    im=Image.new('RGB',(n,n),'#262b33'); d=ImageDraw.Draw(im); k=n/512
-    d.rectangle([96*k,110*k,416*k,402*k],fill='#f8fafc'); 
-    for x in (160,240,330): d.line([x*k,110*k,x*k,402*k],fill='#94a3b8',width=max(1,int(6*k)))
-    for y in (190,300): d.line([96*k,y*k,416*k,y*k],fill='#94a3b8',width=max(1,int(6*k)))
-    d.pieslice([156*k,96*k,436*k,376*k],210,270,fill='#3b82f6')
-    d.ellipse([256*k,196*k,336*k,276*k],fill='#d97706',outline='white',width=max(2,int(12*k)))
-    return im
-icon(192).save(f'{out}/icon-192.png'); icon(512).save(f'{out}/icon-512.png'); icon(180).save(f'{out}/apple-touch-icon.png')
+import shutil
+for n in ('icon-192.png','icon-512.png','apple-touch-icon.png'): shutil.copy(f'{src}/{n}', f'{out}/{n}')
 print('built', os.path.getsize(f'{out}/index.html'))

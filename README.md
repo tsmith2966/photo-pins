@@ -1,4 +1,4 @@
-# Drawing Photo Pins
+# NADC Site Photo Pins
 
 An iPad web app for pinning job-site photos to PDF construction drawings.
 
