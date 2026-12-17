@@ -1,0 +1,12 @@
+# Drawing Photo Pins
+
+An iPad web app for pinning job-site photos to PDF construction drawings.
+
+- Open a drawing PDF, tap where you're standing, take the photo. The pin shows which way you were facing.
+- Tap a pin later to see its photos full screen with a mini map of the spot.
+- Works offline once installed. Drawings and photos are stored only on the device; nothing is uploaded.
+- Back up / share a whole project as a `.dpins` file. Print a PDF photo log with the Report button.
+
+Install: open the GitHub Pages link in Safari on the iPad, tap Share, then **Add to Home Screen**.
+
+`index.html`, `sw.js`, `manifest.webmanifest` and the icons are the built site. `source/` holds the editable source; `source/build.py` rebuilds the site (it inlines pdf.js 4.10.38 from the `pdfjs-dist` npm package).

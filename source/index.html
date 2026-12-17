@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Photo Pins">
+<meta name="theme-color" content="#262b33">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>Drawing Photo Pins</title>
+<style>/*CSS*/</style>
+</head>
+<body>
+
+<!-- ================= HOME ================= -->
+<div id="home">
+  <h1>📍 Drawing Photo Pins</h1>
+  <div class="sub">Open a drawing set, drop a pin where you stood, attach the photos you took there.</div>
+  <div class="home-actions">
+    <button class="btn primary" id="btnNew">+ New project from drawing PDFs…</button>
+    <button class="btn" id="btnOpenFile">Open a backup (.dpins)…</button>
+    <button class="btn" id="btnHelpHome">How it works</button>
+  </div>
+  <div id="drop-home">On a computer you can also drop drawing PDFs or a .dpins project file here</div>
+  <h3>Projects on this computer</h3>
+  <div class="plist" id="plist"></div>
+</div>
+
+<!-- ================= WORKSPACE ================= -->
+<div id="workspace" hidden>
+  <header>
+    <button class="btn" id="btnHome" title="Back to projects">⌂</button>
+    <button class="btn" id="btnDrawer" title="Sheets and pins list">☰</button>
+    <input id="projName" spellcheck="false" title="Project name">
+    <span class="sep"></span>
+    <button class="btn" id="btnAddDraw" title="Add more drawing PDFs">+ Drawings</button>
+    <button class="btn" id="btnPin" title="Add a pin (P)">📍 Add pin</button>
+    <button class="btn" id="btnFit" title="Fit sheet to window (F)">Fit</button>
+    <span class="sep"></span>
+    <button class="btn" id="btnReport" title="Print or save a PDF photo log">🖨 Report</button>
+    <button class="btn" id="btnSave" title="Save a project file to back up or share">💾 Back up</button>
+    <span id="saveState"></span>
+    <button class="btn" id="btnHelp">?</button>
+  </header>
+  <aside id="left">
+    <div class="tabs"><button id="tabSheets" class="on">Sheets</button><button id="tabPins">Pins</button></div>
+    <div class="listwrap" id="sheetsWrap"><ul class="list" id="sheetList"></ul></div>
+    <div class="listwrap" id="pinsWrap" hidden>
+      <input id="pinSearch" placeholder="Search pins & notes…">
+      <ul class="list" id="pinList"></ul>
+    </div>
+  </aside>
+  <main id="viewer">
+    <div id="stage"></div>
+    <svg id="pins"></svg>
+    <div class="msg" id="emptyMsg" hidden><div>No drawings in this project yet.</div><button class="btn primary" id="btnAddDraw2">+ Add drawings</button></div>
+    <div id="loading" hidden>Rendering…</div>
+    <div id="modeHint" hidden>Tap the drawing where you're standing</div>
+    <div id="zoomctl"><button id="zIn" title="Zoom in">+</button><button id="zOut" title="Zoom out">−</button></div>
+  </main>
+  <aside id="panel"></aside>
+</div>
+
+<!-- ================= LIGHTBOX ================= -->
+<div id="lightbox" hidden>
+  <img id="lbImg" alt="">
+  <div class="lb-top"><span id="lbCap"></span><button id="lbClose">✕ Close</button></div>
+  <button class="lb-nav prev" id="lbPrev">‹</button>
+  <button class="lb-nav next" id="lbNext">›</button>
+  <div id="lbMapLbl">Where this was taken (click to jump there)</div>
+  <canvas id="lbMap"></canvas>
+</div>
+
+<dialog id="help">
+  <h2>How it works</h2>
+  <ol>
+    <li><b>New project</b>: pick your drawing PDF from Files. Each page becomes a sheet (☰ shows the list). The app reads sheet numbers like A-101 from the title block when it can; tap a sheet name in the side panel to rename it.</li>
+    <li><b>Pin a spot</b>: tap <b>📍 Add pin</b>, tap where you're standing, and the camera opens. Take the shot and it's attached. Add more with <b>📷 Take photo</b> or pick from your photo library.</li>
+    <li><b>Show which way you were looking</b>: with the pin selected, drag its white handle. The cone shows your point of view; the slider sets how wide it is.</li>
+    <li><b>Look back later</b>: tap a pin, then a photo. You get the photo full screen with a mini map of where you stood. Swipe to flip through.</li>
+    <li><b>Move a pin</b>: tap it to select, then drag it. <b>Zoom</b>: pinch. <b>Pan</b>: drag with one finger.</li>
+    <li><b>Report</b>: 🖨 Report makes a printable photo log (overview of each sheet, a locator for every pin, notes and photos). Choose Save to Files / PDF from the print screen.</li>
+  </ol>
+  <h3>Where your work is kept</h3>
+  <p>Everything saves automatically on this iPad, inside the app, and works without signal. Tap <b>💾 Back up</b> now and then to save a project file to Files, iCloud Drive or email; that same file opens on another iPad or computer with <b>Open a backup</b>. If you ever delete the app from the Home Screen, its saved projects go with it, so keep a backup.</p>
+  <form method="dialog"><button class="btn primary">Got it</button></form>
+</dialog>
+
+<div id="toast"></div>
+<div id="report"></div>
+
+<input type="file" id="fDraw" accept=".pdf,application/pdf,image/*" multiple hidden>
+<input type="file" id="fPhotos" accept="image/*,.heic,.heif" multiple hidden>
+<input type="file" id="fProj" hidden>
+<input type="file" id="fCamera" accept="image/*" capture="environment" hidden>
+
+<script type="text/plain" id="pdfjs-lib">/*PDFJS_LIB*/</script>
+<script type="text/plain" id="pdfjs-worker">/*PDFJS_WORKER*/</script>
+<script>/*APPJS*/</script>
+</body>
+</html>
