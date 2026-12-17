@@ -92,7 +92,6 @@ let P = null;               // current project
 let curSheet = null;        // current sheet object
 let selId = null;           // selected pin id
 let mode = 'select';        // 'select' | 'add'
-let fileHandle = null;      // File System Access handle for "Save file"
 const urlCache = new Map(), pdfCache = new Map(), bmpCache = new Map();
 
 const sheetById = id => P.sheets.find(s => s.id === id);
@@ -229,7 +228,7 @@ async function addPhotos(pin, files) {
   }
   touch(); drawPins(); renderPinList();
   if (selId === pin.id) renderPanel();
-  toast(bad.length ? `Added ${ok}. Could not read: ${bad.join(', ')} (HEIC? see the ? help)` : `Added ${ok} photo${ok !== 1 ? 's' : ''} to pin #${pin.no}`, bad.length ? 9000 : 2500);
+  toast(bad.length ? `Added ${ok}. Could not read: ${bad.join(', ')} (HEIC? see the ? help)` : `Added ${ok} photo${ok !== 1 ? 's' : ''} to pin #${pin.no}. Tap 📄 Save PDF to export.`, bad.length ? 9000 : 3500);
 }
 
 // ======================================================================
@@ -617,13 +616,15 @@ function renderPanel() {
     <div class="row" id="pDirRow"></div>
     <label>Width of view <span id="pFovV">${p.fov || 60}°</span></label>
     <input type="range" id="pFov" min="20" max="160" step="5" value="${p.fov || 60}">
-    <div class="meta" id="pMeta"></div>`;
+    <div class="meta" id="pMeta"></div>
+    <div style="margin-top:18px"><button class="btn" id="pPdf">📄 Save PDF of all pins</button></div>`;
   updateDirUI(); renderPanelMetaOnly();
   panel.querySelectorAll('img[data-thumb]').forEach(async img => { img.src = await blobURL(img.dataset.thumb); });
   $('#pTitle').oninput = e => { p.title = e.target.value; touch(); drawPins(); debouncedPinList(); };
   $('#pNotes').oninput = e => { p.notes = e.target.value; touch(); debouncedPinList(); };
   $('#pFov').oninput = e => { p.fov = +e.target.value; $('#pFovV').textContent = p.fov + '°'; drawPins(); touch(); };
   $('#pDel').onclick = () => deletePin(p);
+  $('#pPdf').onclick = exportPdf;
   $('#pCam').onclick = async () => { const fs = await pickFiles($('#fCamera')); if (fs.length) addPhotos(p, fs); };
   $('#pAdd').onclick = async () => { const fs = await pickFiles($('#fPhotos')); if (fs.length) addPhotos(p, fs); };
   if ($('#pView')) $('#pView').onclick = () => openLightbox(p, 0);
@@ -807,7 +808,7 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'ArrowRight') { lb.i++; showLb(); }
     return;
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { if (P) { e.preventDefault(); saveProjectFile(); } return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { if (P) { e.preventDefault(); exportPdf(); } return; }
   if (!P || $('#workspace').hidden || isTyping(e) || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
   if (k === 'p' && curSheet) setMode(mode === 'add' ? 'select' : 'add');
@@ -838,30 +839,6 @@ async function buildProjectFile() {
   return new Blob([pre, header, ...parts], { type: 'application/octet-stream' });
 }
 const safeName = s => (s || 'project').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'project';
-async function saveProjectFile(saveAs) {
-  if (!P) return;
-  toast('Packing project file…', 120000);
-  try {
-    const blob = await buildProjectFile();
-    const fname = safeName(P.name) + '.dpins';
-    const file = new File([blob], fname, { type: 'application/octet-stream' });
-    if (!window.showSaveFilePicker && navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: P.name }); toast('Project file shared'); }
-      catch (e) { toast(e.name === 'AbortError' ? 'Save cancelled' : 'Could not share: ' + e.message, 6000); }
-      return;
-    }
-    if (window.showSaveFilePicker) {
-      try {
-        if (!fileHandle || saveAs) fileHandle = await showSaveFilePicker({ suggestedName: safeName(P.name) + '.dpins', types: [{ description: 'Drawing Photo Pins project', accept: { 'application/octet-stream': ['.dpins'] } }] });
-        const w = await fileHandle.createWritable(); await w.write(blob); await w.close();
-        toast(`Saved ${fileHandle.name} (${(blob.size / 1048576).toFixed(1)} MB)`); return;
-      } catch (e) { if (e.name === 'AbortError') { toast('Save cancelled'); return; } console.warn(e); }
-    }
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = safeName(P.name) + '.dpins';
-    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    toast(`Downloaded ${a.download} (${(blob.size / 1048576).toFixed(1)} MB)`);
-  } catch (e) { console.error(e); toast('Could not save file: ' + e.message, 8000); }
-}
 async function importProjectFile(file) {
   try {
     const pre = new DataView(await file.slice(0, 8).arrayBuffer());
@@ -892,42 +869,189 @@ async function importProjectFile(file) {
 }
 
 // ======================================================================
-// printable report
+// handing a finished file to the user
+// iPad: the share sheet (Save to Files, Mail, AirDrop). Computer: a normal download.
+// Building a file takes a while and Safari only opens the share sheet straight after a tap,
+// so we show a "ready" box with a button for the user to tap.
 // ======================================================================
-async function printReport() {
-  if (!P.pins.length) { toast('Add some pins first'); return; }
-  toast('Building report…', 120000);
-  const rep = $('#report'), urls = [];
-  const mk = c => new Promise(r => c.toBlob(b => { const u = URL.createObjectURL(b); urls.push(u); c.width = c.height = 0; r(u); }, 'image/jpeg', 0.88));
-  const nPhotos = P.pins.reduce((a, p) => a + p.photos.length, 0);
-  let html = `<section><h1>${esc(P.name)}</h1><div class="sub">Photo log · ${P.pins.length} location${P.pins.length > 1 ? 's' : ''} · ${nPhotos} photo${nPhotos !== 1 ? 's' : ''} · printed ${esc(fmtDate(Date.now()))}</div>
-    <table style="border-collapse:collapse;width:100%;font-size:10pt">${[...P.pins].sort((a, b) => a.no - b.no).map(p => `<tr style="border-bottom:1px solid #ddd"><td style="padding:3px 6px"><b>#${p.no}</b></td><td>${esc(p.title || 'Untitled')}</td><td>${esc(sheetById(p.sheetId)?.name)}</td><td>${p.photos.length} photo${p.photos.length !== 1 ? 's' : ''}</td></tr>`).join('')}</table></section>`;
-  try {
-    for (const sh of P.sheets) {
-      const pins = P.pins.filter(p => p.sheetId === sh.id).sort((a, b) => a.no - b.no);
-      if (!pins.length) continue;
-      const c = await rasterRegion(sh, 0, 0, sh.w, sh.h, Math.min(3000 / Math.max(sh.w, sh.h), capRS(sh.w, sh.h)));
-      const ov = document.createElement('canvas'); ov.width = c.width; ov.height = c.height;
-      const octx = ov.getContext('2d'); octx.drawImage(c, 0, 0);
-      const k = Math.max(c.width, c.height) / 900;
-      for (const p of pins) paintPin(octx, p.x * c.width, p.y * c.height, p, k);
-      html += `<section><h2>${esc(sh.name)}</h2><img class="ov" src="${await mk(ov)}"></section>`;
-      for (const p of pins) {
-        const loc = await mk(await locatorCanvas(sh, p, 900, 620, 0.22));
-        const photos = await Promise.all(p.photos.map(async ph => `<figure><img src="${await blobURL(ph.blobId)}"><figcaption>${esc(fmtDate(ph.taken))} · ${esc(ph.name)}</figcaption></figure>`));
-        html += `<section><h3>#${p.no} ${esc(p.title || 'Untitled')}</h3><div class="sub">${esc(sh.name)}${p.dir != null ? ` · facing ${Math.round(p.dir)}° on sheet` : ''}</div>
-          <div class="locrow"><img class="loc" src="${loc}"><div class="notes">${esc(p.notes)}</div></div>
-          <div class="grid">${photos.join('')}</div></section>`;
-      }
-      c.width = c.height = 0;
+function deliverFile(blob, fname, what) {
+  const file = new File([blob], fname, { type: blob.type });
+  const canShare = !window.showSaveFilePicker && navigator.canShare && navigator.canShare({ files: [file] });
+  const dlg = $('#readyDlg');
+  $('#readyMsg').textContent = `${what} is ready: ${fname} (${(blob.size / 1048576).toFixed(1)} MB)`;
+  $('#readyGo').textContent = canShare ? 'Save / Share…' : 'Download';
+  $('#readyHint').textContent = canShare ? 'Choose "Save to Files" to keep it on the iPad or iCloud Drive, or Mail / AirDrop to send it to your computer.' : '';
+  $('#readyGo').onclick = async () => {
+    if (canShare) {
+      try { await navigator.share({ files: [file], title: fname }); dlg.close(); toast('Saved'); }
+      catch (e) { if (e.name !== 'AbortError') toast('Could not share: ' + e.message, 6000); }
+    } else {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 120000);
+      dlg.close(); toast('Downloaded ' + fname);
     }
-  } catch (e) { console.error(e); toast('Could not build report: ' + e.message, 8000); return; }
-  rep.innerHTML = html;
-  await Promise.all([...rep.querySelectorAll('img')].map(i => i.decode().catch(() => { })));
-  toast('Opening print dialog (choose "Save as PDF" to make a file)', 4000);
-  const cleanup = () => { rep.innerHTML = ''; urls.forEach(u => URL.revokeObjectURL(u)); window.removeEventListener('afterprint', cleanup); };
-  window.addEventListener('afterprint', cleanup);
-  window.print();
+  };
+  toast('', 1);
+  dlg.showModal();
+}
+async function saveProjectFile() {
+  if (!P) return;
+  toast('Packing backup file…', 300000);
+  try { deliverFile(await buildProjectFile(), safeName(P.name) + '.dpins', 'Your backup'); }
+  catch (e) { console.error(e); toast('Could not make the backup: ' + e.message, 8000); }
+}
+
+// ======================================================================
+// PDF photo log: the drawings with numbered pins (tap a pin to jump to its photos),
+// then a page per pin with a locator map, notes and the photos. Opens in any PDF reader.
+// ======================================================================
+async function getPdfLib() {
+  if (!window.PDFLib) await new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = b64url('pdflib-lib');
+    s.onload = res; s.onerror = () => rej(new Error('could not load the PDF writer')); document.head.appendChild(s);
+  });
+  return window.PDFLib;
+}
+const winAnsi = s => String(s ?? '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-')
+  .replace(/\u2026/g, '...').replace(/\u00B0/g, ' deg').replace(/\r/g, '').replace(/[^\n\x20-\x7E\xA0-\xFF]/g, '');
+function wrapText(text, font, size, maxW) {
+  const out = [];
+  for (const para of winAnsi(text).split('\n')) {
+    let line = '';
+    for (const w of para.split(/\s+/)) {
+      const t = line ? line + ' ' + w : w;
+      if (font.widthOfTextAtSize(t, size) > maxW && line) { out.push(line); line = w; } else line = t;
+    }
+    out.push(line);
+  }
+  return out;
+}
+const canvasJpeg = (c, q = 0.85) => new Promise(r => c.toBlob(b => r(b.arrayBuffer()), 'image/jpeg', q));
+
+async function exportPdf() {
+  if (!P || !P.pins.length) { toast('Add a pin with photos first'); return; }
+  await flushSave();
+  toast('Building PDF…', 600000);
+  try {
+    const { PDFDocument, StandardFonts, rgb, PDFName, degrees } = await getPdfLib();
+    const out = await PDFDocument.create();
+    out.setTitle(P.name + ' - photo log'); out.setCreator('Drawing Photo Pins'); out.setCreationDate(new Date());
+    const font = await out.embedFont(StandardFonts.Helvetica), bold = await out.embedFont(StandardFonts.HelveticaBold);
+    const orange = rgb(0.85, 0.47, 0.02), blue = rgb(0.15, 0.39, 0.92), grey = rgb(0.4, 0.4, 0.4), white = rgb(1, 1, 1), dark = rgb(0.1, 0.1, 0.1);
+    const LW = 792, LH = 612, M = 36;
+    const links = [], pinFirstPage = new Map(), pinSheetPage = new Map();
+    const pins = [...P.pins].sort((a, b) => a.no - b.no);
+    const nPh = pins.reduce((a, p) => a + p.photos.length, 0);
+
+    // ---- cover / index ----
+    let cover = out.addPage([LW, LH]);
+    cover.drawText(winAnsi(P.name), { x: M, y: LH - M - 22, size: 22, font: bold });
+    cover.drawText(winAnsi(`Photo log - ${pins.length} location${pins.length !== 1 ? 's' : ''}, ${nPh} photo${nPh !== 1 ? 's' : ''} - created ${fmtDate(Date.now())}`), { x: M, y: LH - M - 42, size: 11, font, color: grey });
+    cover.drawText('Click a pin on a drawing, or a line below, to jump to its photos. Each photo page links back to the drawing.', { x: M, y: LH - M - 58, size: 10, font, color: grey });
+    let y = LH - M - 90;
+    for (const p of pins) {
+      if (y < M + 10) { cover = out.addPage([LW, LH]); y = LH - M - 10; }
+      cover.drawText(winAnsi(`#${p.no}   ${p.title || 'Untitled'}`), { x: M, y, size: 11, font: bold, color: blue });
+      cover.drawText(winAnsi(`${sheetById(p.sheetId)?.name || ''}     ${p.photos.length} photo${p.photos.length !== 1 ? 's' : ''}`), { x: M + 380, y, size: 11, font });
+      links.push({ page: cover, rect: [M, y - 4, LW - M, y + 12], to: () => pinFirstPage.get(p.id) });
+      y -= 19;
+    }
+
+    // ---- drawings with pins ----
+    const srcDocs = new Map();
+    for (const sh of P.sheets) {
+      const shPins = pins.filter(p => p.sheetId === sh.id);
+      if (!shPins.length) continue;
+      const src = srcById(sh.sourceId);
+      let pg = null, toPdf = null;
+      if (src.type === 'pdf') {
+        try {   // copy the real drawing page so it stays sharp at any zoom
+          if (!srcDocs.has(src.id)) srcDocs.set(src.id, await PDFDocument.load(await (await DB.getBlob(src.blobId)).arrayBuffer(), { ignoreEncryption: true }));
+          [pg] = await out.copyPages(srcDocs.get(src.id), [sh.page - 1]);
+          out.addPage(pg);
+          const vp = (await (await loadPdf(src)).getPage(sh.page)).getViewport({ scale: 1 });
+          toPdf = (x, y) => vp.convertToPdfPoint(x, y);
+        } catch (e) { console.warn('drawing copy failed, using a picture of it instead', e); if (pg) out.removePage(out.getPageCount() - 1); pg = null; }
+      }
+      if (!pg) {
+        const c = await rasterRegion(sh, 0, 0, sh.w, sh.h, Math.min(3000 / Math.max(sh.w, sh.h), capRS(sh.w, sh.h)));
+        const img = await out.embedJpg(await canvasJpeg(c, 0.9)); freeCanvas(c);
+        pg = out.addPage([sh.w, sh.h]); pg.drawImage(img, { x: 0, y: 0, width: sh.w, height: sh.h });
+        toPdf = (x, y) => [x, sh.h - y];
+      }
+      const R = Math.max(sh.w, sh.h) / 130;
+      for (const p of shPins) {
+        const px = p.x * sh.w, py = p.y * sh.h, [cx, cy] = toPdf(px, py);
+        if (p.dir != null) {
+          const fov = p.fov || 60, pts = [[cx, cy]];
+          for (let i = 0; i <= 16; i++) { const a = rad(p.dir - fov / 2 + fov * i / 16); pts.push(toPdf(px + R * 4.5 * Math.sin(a), py - R * 4.5 * Math.cos(a))); }
+          pg.drawSvgPath('M' + pts.map(([x, y]) => `${x.toFixed(2)} ${(-y).toFixed(2)}`).join(' L') + ' Z', { x: 0, y: 0, color: blue, opacity: 0.25, borderColor: blue, borderWidth: R / 7, borderOpacity: 0.9 });
+        }
+        pg.drawCircle({ x: cx, y: cy, size: R, color: orange, borderColor: white, borderWidth: R / 4 });
+        // number, kept upright even on rotated sheets
+        const t = String(p.no), ts = R * (t.length > 2 ? 0.9 : 1.15), tw = bold.widthOfTextAtSize(t, ts);
+        const [ax, ay] = toPdf(px + 1, py), ang = Math.atan2(ay - cy, ax - cx) * 180 / Math.PI;
+        const [tx, ty] = toPdf(px - tw / 2, py + ts * 0.36);
+        pg.drawText(t, { x: tx, y: ty, size: ts, font: bold, color: white, rotate: degrees(ang) });
+        links.push({ page: pg, rect: [cx - R * 1.6, cy - R * 1.6, cx + R * 1.6, cy + R * 1.6], to: () => pinFirstPage.get(p.id) });
+        pinSheetPage.set(p.id, pg);
+      }
+      // sheet label for the index
+      pg.drawText(winAnsi(`${sh.name} - ${shPins.length} photo pin${shPins.length !== 1 ? 's' : ''} (click a pin)`), { ...(() => { const [x, y] = toPdf(sh.w * 0.01, sh.h * 0.015 + R); const [ax, ay] = toPdf(sh.w * 0.01 + 1, sh.h * 0.015 + R); return { x, y, rotate: degrees(Math.atan2(ay - y, ax - x) * 180 / Math.PI) }; })(), size: R * 0.9, font: bold, color: blue });
+    }
+
+    // ---- a page (or more) per pin ----
+    const fitBox = (img, bw, bh) => { const k = Math.min(bw / img.width, bh / img.height); return { width: img.width * k, height: img.height * k }; };
+    for (const p of pins) {
+      const sh = sheetById(p.sheetId);
+      const head = (page, cont) => {
+        page.drawText(winAnsi(`#${p.no}  ${p.title || 'Untitled'}${cont ? '  (continued)' : ''}`), { x: M, y: LH - M - 16, size: 17, font: bold });
+        page.drawText(winAnsi(`${sh.name}${p.dir != null ? ` - facing ${Math.round(p.dir)} deg on the sheet` : ''} - pinned ${fmtDate(p.created)}`), { x: M, y: LH - M - 33, size: 9.5, font, color: grey });
+        const back = '< Back to drawing', bw = font.widthOfTextAtSize(back, 11);
+        page.drawText(back, { x: LW - M - bw, y: LH - M - 14, size: 11, font, color: blue });
+        links.push({ page, rect: [LW - M - bw - 4, LH - M - 18, LW - M + 2, LH - M], to: () => pinSheetPage.get(p.id) });
+      };
+      const page = out.addPage([LW, LH]); pinFirstPage.set(p.id, page); head(page, false);
+      // left column: locator map + notes
+      const colW = 250, top = LH - M - 48;
+      const loc = await locatorCanvas(sh, p, 750, 600, 0.3);
+      const locImg = await out.embedJpg(await canvasJpeg(loc, 0.88)); freeCanvas(loc);
+      const locH = colW * 600 / 750;
+      page.drawImage(locImg, { x: M, y: top - locH, width: colW, height: locH });
+      page.drawRectangle({ x: M, y: top - locH, width: colW, height: locH, borderColor: grey, borderWidth: 0.75 });
+      links.push({ page, rect: [M, top - locH, M + colW, top], to: () => pinSheetPage.get(p.id) });
+      let ny = top - locH - 20;
+      page.drawText('NOTES', { x: M, y: ny, size: 8.5, font: bold, color: grey }); ny -= 14;
+      for (const line of (p.notes ? wrapText(p.notes, font, 10, colW) : ['(none)'])) { if (ny < M) break; page.drawText(line, { x: M, y: ny, size: 10, font, color: dark }); ny -= 13; }
+      // photos: first one big on the right of page 1, then two per page
+      const photoBox = async (pg, ph, x, yTop, bw, bh) => {
+        const img = await out.embedJpg(await (await DB.getBlob(ph.blobId)).arrayBuffer());
+        const s = fitBox(img, bw, bh - 14);
+        pg.drawImage(img, { x: x + (bw - s.width) / 2, y: yTop - s.height, ...s });
+        pg.drawText(winAnsi(`${fmtDate(ph.taken)}  ${ph.name}`), { x: x + (bw - s.width) / 2, y: yTop - s.height - 11, size: 8, font, color: grey });
+      };
+      const rx = M + colW + 18, rw = LW - M - rx;
+      if (!p.photos.length) page.drawText('No photos on this pin.', { x: rx, y: top - 20, size: 11, font, color: grey });
+      else await photoBox(page, p.photos[0], rx, top, rw, top - M);
+      for (let i = 1; i < p.photos.length; i += 2) {
+        const pg = out.addPage([LW, LH]); head(pg, true);
+        const bw = (LW - 2 * M - 18) / 2;
+        await photoBox(pg, p.photos[i], M, top, bw, top - M);
+        if (p.photos[i + 1]) await photoBox(pg, p.photos[i + 1], M + bw + 18, top, bw, top - M);
+      }
+    }
+
+    // ---- clickable links ----
+    for (const l of links) {
+      const target = l.to(); if (!target) continue;
+      const annot = out.context.register(out.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: l.rect, Border: [0, 0, 0], Dest: [target.ref, 'Fit'] }));
+      let annots = l.page.node.lookup(PDFName.of('Annots'));
+      if (!annots) { annots = out.context.obj([]); l.page.node.set(PDFName.of('Annots'), annots); }
+      annots.push(annot);
+    }
+    const bytes = await out.save();
+    deliverFile(new Blob([bytes], { type: 'application/pdf' }), `${safeName(P.name)} - photo log.pdf`, 'Your PDF');
+  } catch (e) { console.error(e); toast('Could not build the PDF: ' + e.message, 10000); }
 }
 
 // ======================================================================
@@ -939,7 +1063,7 @@ function closeProject() {
   urlCache.clear();
   for (const d of pdfCache.values()) d.then(x => x.destroy()).catch(() => { });
   pdfCache.clear(); bmpCache.clear();
-  P = null; curSheet = null; selId = null; fileHandle = null; setMode('select');
+  P = null; curSheet = null; selId = null; setMode('select');
 }
 async function showHome() {
   closeProject();
@@ -992,8 +1116,8 @@ const addDraw = async () => { const fs = await pickFiles($('#fDraw')); if (!fs.l
 $('#btnAddDraw').onclick = addDraw; $('#btnAddDraw2').onclick = addDraw;
 $('#btnPin').onclick = () => { if (curSheet) setMode(mode === 'add' ? 'select' : 'add'); };
 $('#btnFit').onclick = () => fit();
-$('#btnSave').onclick = e => saveProjectFile(e.shiftKey);
-$('#btnReport').onclick = printReport;
+$('#btnSave').onclick = () => saveProjectFile();
+$('#btnPdf').onclick = exportPdf;
 $('#btnHelp').onclick = $('#btnHelpHome').onclick = () => $('#help').showModal();
 dropZone($('#drop-home'), files => {
   const proj = files.find(f => /\.dpins$/i.test(f.name));

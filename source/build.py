@@ -9,6 +9,7 @@ js=open(f'{src}/app.js').read().replace('__VERSION__',VERSION)
 assert '</script' not in js
 h=h.replace('/*CSS*/',open(f'{src}/style.css').read())
 h=h.replace('/*PDFJS_LIB*/',b64(f'{pdfjs}/pdf.min.mjs')).replace('/*PDFJS_WORKER*/',b64(f'{pdfjs}/pdf.worker.min.mjs'))
+h=h.replace('/*PDFLIB*/',b64('/tmp/pdflib/package/dist/pdf-lib.min.js'))
 h=h.replace('/*APPJS*/',js)
 open(f'{out}/index.html','w').write(h)
 json.dump({"name":"Drawing Photo Pins","short_name":"Photo Pins","start_url":"./","scope":"./","display":"standalone","orientation":"any",
@@ -23,8 +24,12 @@ self.addEventListener('activate',e=>{{e.waitUntil(caches.keys().then(ks=>Promise
 self.addEventListener('fetch',e=>{{
   const r=e.request; if(r.method!=='GET'||new URL(r.url).origin!==location.origin) return;
   e.respondWith(caches.open(CACHE).then(async c=>{{
+    const net=fetch(r,{{cache:'no-cache'}}).then(res=>{{ if(res.ok) c.put(r,res.clone()); return res; }}).catch(()=>null);
+    if(r.mode==='navigate'){{ // newest version when online (3s max), saved copy when offline
+      const fast=await Promise.race([net,new Promise(ok=>setTimeout(()=>ok(null),3000))]);
+      if(fast) return fast;
+    }}
     const hit=await c.match(r,{{ignoreSearch:true}})||(r.mode==='navigate'?await c.match('./index.html'):null);
-    const net=fetch(r).then(res=>{{ if(res.ok) c.put(r,res.clone()); return res; }}).catch(()=>null);
     return hit||(await net)||new Response('Offline',{{status:503}});
   }}));
 }});

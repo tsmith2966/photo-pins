@@ -40,8 +40,8 @@
     <button class="btn" id="btnPin" title="Add a pin (P)">📍 Add pin</button>
     <button class="btn" id="btnFit" title="Fit sheet to window (F)">Fit</button>
     <span class="sep"></span>
-    <button class="btn" id="btnReport" title="Print or save a PDF photo log">🖨 Report</button>
-    <button class="btn" id="btnSave" title="Save a project file to back up or share">💾 Back up</button>
+    <button class="btn primary" id="btnPdf" title="Save one PDF with the drawings, pins and photos">📄 Save PDF</button>
+    <button class="btn" id="btnSave" title="Back up the editable project (opens only in this app)">💾 Back up</button>
     <span id="saveState"></span>
     <button class="btn" id="btnHelp">?</button>
   </header>
@@ -82,13 +82,19 @@
     <li><b>Show which way you were looking</b>: with the pin selected, drag its white handle. The cone shows your point of view; the slider sets how wide it is.</li>
     <li><b>Look back later</b>: tap a pin, then a photo. You get the photo full screen with a mini map of where you stood. Swipe to flip through.</li>
     <li><b>Move a pin</b>: tap it to select, then drag it. <b>Zoom</b>: pinch. <b>Pan</b>: drag with one finger.</li>
-    <li><b>Report</b>: 🖨 Report makes a printable photo log (overview of each sheet, a locator for every pin, notes and photos). Choose Save to Files / PDF from the print screen.</li>
+    <li><b>📄 Save PDF</b> makes one PDF you can open on any computer: your drawings with the numbered pins and view cones, then a page for each pin with a mini map, notes and its photos. Click a pin in the PDF to jump to its photos, and "Back to drawing" to return. On the iPad choose Save to Files, Mail or AirDrop.</li>
   </ol>
   <h3>Where your work is kept</h3>
-  <p>Everything saves automatically on this iPad, inside the app, and works without signal. Tap <b>💾 Back up</b> now and then to save a project file to Files, iCloud Drive or email; that same file opens on another iPad or computer with <b>Open a backup</b>. If you ever delete the app from the Home Screen, its saved projects go with it, so keep a backup.</p>
+  <p>Everything saves automatically on this iPad, inside the app, and works without signal. <b>💾 Back up</b> saves an editable .dpins project file. It only opens in this app (with <b>Open a backup</b>), so use it to move a project to another device or keep a safe copy. For reviewing on a computer, use <b>📄 Save PDF</b>. If you ever delete the app from the Home Screen, its saved projects go with it, so keep a backup.</p>
   <form method="dialog"><button class="btn primary">Got it</button></form>
 </dialog>
 
+<dialog id="readyDlg">
+  <h2 style="margin-bottom:6px">Ready</h2>
+  <p id="readyMsg"></p>
+  <p class="hint" id="readyHint"></p>
+  <div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn" onclick="this.closest('dialog').close()">Cancel</button><button class="btn primary" id="readyGo">Save</button></div>
+</dialog>
 <div id="toast"></div>
 <div id="report"></div>
 
@@ -99,6 +105,7 @@
 
 <script type="text/plain" id="pdfjs-lib">/*PDFJS_LIB*/</script>
 <script type="text/plain" id="pdfjs-worker">/*PDFJS_WORKER*/</script>
+<script type="text/plain" id="pdflib-lib">/*PDFLIB*/</script>
 <script>/*APPJS*/</script>
 </body>
 </html>
