@@ -241,7 +241,7 @@ dialog li{margin:5px 0}
     </div>
     <h3>Projects on this device</h3>
     <div class="plist" id="plist"></div>
-    <div class="version">North American Dismantling Corp. · internal use · v4</div>
+    <div class="version">North American Dismantling Corp. · internal use · v5</div>
   </div>
 </div>
 
@@ -315,10 +315,20 @@ dialog li{margin:5px 0}
   <form method="dialog"><button class="btn primary">Got it</button></form>
 </dialog>
 
+<dialog id="pdfDlg">
+  <h2 style="margin-bottom:6px">Save PDF</h2>
+  <p class="hint" id="pdfEst"></p>
+  <div style="display:grid;gap:10px;margin:14px 0">
+    <button class="btn primary" id="pdfEmail" style="justify-content:flex-start;padding:12px 14px">✉️ <span><b>Email size</b> (recommended)<br><span style="font-weight:400;font-size:12.5px;opacity:.9">Photos shrunk to a sharp 1600 px. Small enough to email.</span></span></button>
+    <button class="btn" id="pdfFull" style="justify-content:flex-start;padding:12px 14px">🖼 <span><b>Full quality</b><br><span style="font-weight:400;font-size:12.5px;color:var(--muted)">Photos as taken, for zooming in on detail. Much bigger file.</span></span></button>
+  </div>
+  <div style="text-align:right"><button class="btn" onclick="this.closest('dialog').close()">Cancel</button></div>
+</dialog>
 <dialog id="readyDlg">
   <h2 style="margin-bottom:6px">Ready</h2>
   <p id="readyMsg"></p>
   <p class="hint" id="readyHint"></p>
+  <p id="readyWarn" hidden style="background:#fff4e5;border:1px solid #f5c98a;border-radius:7px;padding:8px 10px;font-size:13px"></p>
   <div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn" onclick="this.closest('dialog').close()">Cancel</button><button class="btn primary" id="readyGo">Save</button></div>
 </dialog>
 <div id="toast"></div>
@@ -1190,7 +1200,7 @@ function renderPanel() {
   $('#pNotes').oninput = e => { p.notes = e.target.value; touch(); debouncedPinList(); };
   $('#pFov').oninput = e => { p.fov = +e.target.value; $('#pFovV').textContent = p.fov + '°'; drawPins(); touch(); };
   $('#pDel').onclick = () => deletePin(p);
-  $('#pPdf').onclick = exportPdf;
+  $('#pPdf').onclick = askPdf;
   $('#pCam').onclick = async () => { const fs = await pickFiles($('#fCamera')); if (fs.length) addPhotos(p, fs); };
   $('#pAdd').onclick = async () => { const fs = await pickFiles($('#fPhotos')); if (fs.length) addPhotos(p, fs); };
   if ($('#pView')) $('#pView').onclick = () => openLightbox(p, 0);
@@ -1439,11 +1449,12 @@ async function importProjectFile(file) {
 // Building a file takes a while and Safari only opens the share sheet straight after a tap,
 // so we show a "ready" box with a button for the user to tap.
 // ======================================================================
-function deliverFile(blob, fname, what) {
+function deliverFile(blob, fname, what, warn = '') {
   const file = new File([blob], fname, { type: blob.type });
   const canShare = !window.showSaveFilePicker && navigator.canShare && navigator.canShare({ files: [file] });
   const dlg = $('#readyDlg');
   $('#readyMsg').textContent = `${what} is ready: ${fname} (${(blob.size / 1048576).toFixed(1)} MB)`;
+  $('#readyWarn').textContent = warn; $('#readyWarn').hidden = !warn;
   $('#readyGo').textContent = canShare ? 'Save / Share…' : 'Download';
   $('#readyHint').textContent = canShare ? 'Choose "Save to Files" to keep it on the iPad or iCloud Drive, or Mail / AirDrop to send it to your computer.' : '';
   $('#readyGo').onclick = async () => {
@@ -1493,7 +1504,18 @@ function wrapText(text, font, size, maxW) {
 }
 const canvasJpeg = (c, q = 0.85) => new Promise(r => c.toBlob(b => r(b.arrayBuffer()), 'image/jpeg', q));
 
-async function exportPdf() {
+// ask which size: email (photos shrunk, small file) or full quality (photos as taken)
+function askPdf() {
+  if (!P || !P.pins.length) { toast('Add a pin with photos first'); return; }
+  const n = P.pins.reduce((a, p) => a + p.photos.length, 0);
+  $('#pdfEst').textContent = n ? `${n} photo${n !== 1 ? 's' : ''}: about ${Math.max(1, Math.round(n * 0.3))} MB at email size, ${Math.max(1, Math.round(n * 1.3))} MB at full quality.` : '';
+  $('#pdfEmail').onclick = () => { $('#pdfDlg').close(); exportPdf('email'); };
+  $('#pdfFull').onclick = () => { $('#pdfDlg').close(); exportPdf('full'); };
+  $('#pdfDlg').showModal();
+}
+const EMAIL_LIMIT = 20 * 1048576;   // most company mail tops out at 20-25 MB
+async function exportPdf(quality = 'email') {
+  const small = quality === 'email';
   if (!P || !P.pins.length) { toast('Add a pin with photos first'); return; }
   await flushSave();
   toast('Building PDF…', 600000);
@@ -1547,8 +1569,8 @@ async function exportPdf() {
         } catch (e) { console.warn('drawing copy failed, using a picture of it instead', e); if (pg) out.removePage(out.getPageCount() - 1); pg = null; }
       }
       if (!pg) {
-        const c = await rasterRegion(sh, 0, 0, sh.w, sh.h, Math.min(3000 / Math.max(sh.w, sh.h), capRS(sh.w, sh.h)));
-        const img = await out.embedJpg(await canvasJpeg(c, 0.9)); freeCanvas(c);
+        const c = await rasterRegion(sh, 0, 0, sh.w, sh.h, Math.min((small ? 2200 : 3000) / Math.max(sh.w, sh.h), capRS(sh.w, sh.h)));
+        const img = await out.embedJpg(await canvasJpeg(c, small ? 0.8 : 0.9)); freeCanvas(c);
         pg = out.addPage([sh.w, sh.h]); pg.drawImage(img, { x: 0, y: 0, width: sh.w, height: sh.h });
         toPdf = (x, y) => [x, sh.h - y];
       }
@@ -1598,7 +1620,13 @@ async function exportPdf() {
       for (const line of (p.notes ? wrapText(p.notes, font, 10, colW) : ['(none)'])) { if (ny < M) break; page.drawText(line, { x: M, y: ny, size: 10, font, color: dark }); ny -= 13; }
       // photos: first one big on the right of page 1, then two per page
       const photoBox = async (pg, ph, x, yTop, bw, bh) => {
-        const img = await out.embedJpg(await (await DB.getBlob(ph.blobId)).arrayBuffer());
+        const blob = await DB.getBlob(ph.blobId);
+        let bytes;
+        if (small) {   // 1600 px is plenty to see detail on a screen or a printed page
+          const bmp = await createImageBitmap(blob);
+          bytes = await (await toJpeg(bmp, 1600, 0.72)).arrayBuffer(); bmp.close && bmp.close();
+        } else bytes = await blob.arrayBuffer();
+        const img = await out.embedJpg(bytes);
         const s = fitBox(img, bw, bh - 14);
         pg.drawImage(img, { x: x + (bw - s.width) / 2, y: yTop - s.height, ...s });
         pg.drawText(winAnsi(`${fmtDate(ph.taken)}  ${ph.name}`), { x: x + (bw - s.width) / 2, y: yTop - s.height - 11, size: 8, font, color: grey });
@@ -1633,7 +1661,8 @@ async function exportPdf() {
       pg.drawText(right, { x: width - M - rw, y: 13, size: 8, font, color: grey });
     });
     const bytes = await out.save();
-    deliverFile(new Blob([bytes], { type: 'application/pdf' }), `${safeName(P.name)} - photo log.pdf`, 'Your PDF');
+    deliverFile(new Blob([bytes], { type: 'application/pdf' }), `${safeName(P.name)} - photo log${small ? '' : ' (full quality)'}.pdf`, 'Your PDF',
+      bytes.length > EMAIL_LIMIT ? `Heads up: at ${(bytes.length / 1048576).toFixed(0)} MB this is likely too big to email. Save it to Files or OneDrive and share a link instead${small ? '' : ', or save it again at email size'}.` : '');
   } catch (e) { console.error(e); toast('Could not build the PDF: ' + e.message, 10000); }
 }
 
@@ -1707,7 +1736,7 @@ $('#btnPin').onclick = () => {
 };
 $('#btnFit').onclick = () => fit();
 $('#btnSave').onclick = () => saveProjectFile();
-$('#btnPdf').onclick = exportPdf;
+$('#btnPdf').onclick = askPdf;
 $('#btnHelp').onclick = $('#btnHelpHome').onclick = () => { $('#moreMenu').hidden = true; $('#help').showModal(); };
 $('#btnMore').onclick = e => { e.stopPropagation(); $('#moreMenu').hidden = !$('#moreMenu').hidden; };
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.menuwrap')) $('#moreMenu').hidden = true; });

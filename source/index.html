@@ -106,10 +106,20 @@
   <form method="dialog"><button class="btn primary">Got it</button></form>
 </dialog>
 
+<dialog id="pdfDlg">
+  <h2 style="margin-bottom:6px">Save PDF</h2>
+  <p class="hint" id="pdfEst"></p>
+  <div style="display:grid;gap:10px;margin:14px 0">
+    <button class="btn primary" id="pdfEmail" style="justify-content:flex-start;padding:12px 14px">✉️ <span><b>Email size</b> (recommended)<br><span style="font-weight:400;font-size:12.5px;opacity:.9">Photos shrunk to a sharp 1600 px. Small enough to email.</span></span></button>
+    <button class="btn" id="pdfFull" style="justify-content:flex-start;padding:12px 14px">🖼 <span><b>Full quality</b><br><span style="font-weight:400;font-size:12.5px;color:var(--muted)">Photos as taken, for zooming in on detail. Much bigger file.</span></span></button>
+  </div>
+  <div style="text-align:right"><button class="btn" onclick="this.closest('dialog').close()">Cancel</button></div>
+</dialog>
 <dialog id="readyDlg">
   <h2 style="margin-bottom:6px">Ready</h2>
   <p id="readyMsg"></p>
   <p class="hint" id="readyHint"></p>
+  <p id="readyWarn" hidden style="background:#fff4e5;border:1px solid #f5c98a;border-radius:7px;padding:8px 10px;font-size:13px"></p>
   <div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn" onclick="this.closest('dialog').close()">Cancel</button><button class="btn primary" id="readyGo">Save</button></div>
 </dialog>
 <div id="toast"></div>
