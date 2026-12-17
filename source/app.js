@@ -412,7 +412,7 @@ async function openSheet(id) {
   stage.hidden = false; $('#emptyMsg').hidden = true;
   fit(true);
   renderSheetList(); renderPanel();
-  closeDrawerIfNarrow();
+  closeDrawerIfNarrow(); gps.centered = false; updateGpsBadge();
   await renderBase();
 }
 function showEmptySheet() {
@@ -446,7 +446,7 @@ function drawPins() {
     }
     h += `<circle class="hit" r="24"/><circle class="dot" r="14"/><text class="num" dy="4.3">${p.no}</text></g>`;
   }
-  svg.innerHTML = h;
+  svg.innerHTML = h + gpsSvg() + measureSvg();
 }
 
 // draw a pin onto a 2d canvas (locator maps + report)
@@ -536,6 +536,8 @@ function endPointer(e) {
   if (!d) return;
   if (d.type === 'pan' && !d.moved && !d.picked && e.type === 'pointerup') {
     if (mode === 'add') addPinAt(cx, cy);
+    else if (mode === 'anchor') setAnchorAt(cx, cy);
+    else if (mode === 'measure') measureTap(cx, cy);
     else if (selId) select(null);
   } else if ((d.type === 'movepin' && d.moved) || d.type === 'rotate') {
     touch(); renderPanelMetaOnly();
@@ -559,11 +561,14 @@ $('#zOut').onclick = () => { const r = vrect(); zoomAt(r.width / 2, r.height / 2
 window.addEventListener('resize', () => { if (curSheet) applyView(); });
 
 // ---------- pins ----------
+const MODE_HINTS = { add: "Tap the drawing where you're standing", anchor: "Tap the spot on the drawing where you're standing now", measure: 'Tap one end of a known length' };
 function setMode(m) {
   mode = m;
-  viewer.classList.toggle('adding', m === 'add');
+  viewer.classList.toggle('adding', m !== 'select');
   $('#btnPin').classList.toggle('on', m === 'add');
-  $('#modeHint').hidden = m !== 'add';
+  $('#modeHint').hidden = m === 'select';
+  if (MODE_HINTS[m]) $('#modeHint').textContent = MODE_HINTS[m] + ' · Esc to cancel';
+  if (m !== 'measure' && measurePts.length) { measurePts = []; drawPins(); }
 }
 function addPinAt(cx, cy, files) {
   const [px, py] = toPage(cx, cy);
@@ -594,6 +599,234 @@ async function goToPin(id) {
   select(id);
   centerOn(p.x * curSheet.w, p.y * curSheet.h, fitScale() * 2.5);
 }
+
+// ======================================================================
+// GPS "you are here"
+// One starting point (a spot on the drawing + the GPS fix taken there),
+// the drawing scale (read off the sheet, picked, or measured) and plan north
+// are enough to turn every new GPS fix into a spot on the drawing.
+// ======================================================================
+const FT_PER_M = 3.28084;
+const gps = { on: false, watch: null, fix: null, recent: [], follow: false, centered: false };
+const ARCH_SCALES = [[16, '1/16" = 1\'-0"'], [32 / 3, '3/32" = 1\'-0"'], [8, '1/8" = 1\'-0"'], [16 / 3, '3/16" = 1\'-0"'], [4, '1/4" = 1\'-0"'], [8 / 3, '3/8" = 1\'-0"'], [2, '1/2" = 1\'-0"'], [4 / 3, '3/4" = 1\'-0"'], [1, '1" = 1\'-0"']];
+const ENG_SCALES = [10, 20, 30, 40, 50, 60, 80, 100, 200].map(n => [n, `1" = ${n}'`]);
+
+// look for a drawing scale in the sheet's text, e.g. 1/8" = 1'-0", 1" = 20', 1:100
+function scaleFromText(text) {
+  const t = text.replace(/[\u201C\u201D\u2033]/g, '"').replace(/[\u2018\u2019\u2032]/g, "'").replace(/\s+/g, ' ');
+  const found = new Map();
+  const add = (ftPerIn, label) => { if (ftPerIn > 0 && ftPerIn < 2000) { const k = ftPerIn.toFixed(4); found.set(k, { ftPerIn, label, n: (found.get(k)?.n || 0) + 1 }); } };
+  let m;
+  const arch = /(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)\s*"\s*=\s*1\s*'\s*-?\s*0\s*"?/g;
+  while ((m = arch.exec(t))) {
+    const s = m[1].trim(); let v;
+    if (/\s/.test(s)) { const [w, f] = s.split(/\s+/); const [a, b] = f.split('/'); v = +w + a / b; }
+    else if (s.includes('/')) { const [a, b] = s.split('/'); v = a / b; } else v = +s;
+    if (v) add(1 / v, `${s}" = 1'-0"`);
+  }
+  const eng = /\b1\s*"\s*=\s*(\d+(?:\.\d+)?)\s*'(?!\s*-?\s*0\s*")/g;
+  while ((m = eng.exec(t))) add(+m[1], `1" = ${m[1]}'`);
+  const ratio = /SCALE[^0-9]{0,6}1\s*:\s*(\d{2,4})\b/gi;
+  while ((m = ratio.exec(t))) add(+m[1] / 12, `1:${m[1]}`);
+  return [...found.values()].sort((a, b) => b.n - a.n)[0] || null;
+}
+async function ensureScaleGuess(sh) {
+  if (sh.scaleGuess !== undefined) return sh.scaleGuess;
+  sh.scaleGuess = null;
+  const src = srcById(sh.sourceId);
+  if (src.type === 'pdf') {
+    try {
+      const page = await (await loadPdf(src)).getPage(sh.page);
+      const tc = await page.getTextContent();
+      sh.scaleGuess = scaleFromText(tc.items.map(i => i.str).join(' '));
+    } catch (e) { console.warn(e); }
+  }
+  // use it straight away if nothing has been chosen yet
+  if (sh.scaleGuess && !sh.ftPerUnit) { sh.ftPerUnit = sh.scaleGuess.ftPerIn / 72; sh.scaleLabel = sh.scaleGuess.label + ' (read from drawing)'; }
+  touch();
+  return sh.scaleGuess;
+}
+const gpsReady = sh => !!(sh && sh.ftPerUnit && sh.north != null && sh.anchor);
+const fmtFt = ft => ft >= 100 ? Math.round(ft) + ' ft' : ft.toFixed(0) + ' ft';
+function parseFeet(s) {
+  s = String(s || '').trim().replace(/[\u2018\u2019\u2032]/g, "'").replace(/[\u201C\u201D\u2033]/g, '"');
+  let m = s.match(/^(\d+(?:\.\d+)?)\s*'\s*-?\s*(\d+(?:\.\d+)?)?\s*(?:"|in)?$/);
+  if (m) return +m[1] + (m[2] ? m[2] / 12 : 0);
+  m = s.match(/^(\d+(?:\.\d+)?)\s*(?:"|in)$/); if (m) return m[1] / 12;
+  m = s.match(/^(\d+(?:\.\d+)?)\s*(?:ft|feet)?$/i); if (m) return +m[1];
+  m = s.match(/^(\d+(?:\.\d+)?)\s*m$/i); if (m) return m[1] * FT_PER_M;
+  return NaN;
+}
+function gpsToSheet(sh, lat, lon) {
+  const a = sh.anchor, la = rad(a.lat);
+  const mLat = 111132.92 - 559.82 * Math.cos(2 * la) + 1.175 * Math.cos(4 * la), mLon = 111412.84 * Math.cos(la) - 93.5 * Math.cos(3 * la);
+  const E = (lon - a.lon) * mLon * FT_PER_M, N = (lat - a.lat) * mLat * FT_PER_M, th = rad(sh.north);
+  const dx = E * Math.cos(th) + N * Math.sin(th), dy = E * Math.sin(th) - N * Math.cos(th);
+  return [a.x * sh.w + dx / sh.ftPerUnit, a.y * sh.h + dy / sh.ftPerUnit];
+}
+function avgFix() {   // average of the last few seconds of fixes, better ones counting more
+  const now = Date.now(), rs = gps.recent.filter(f => now - f.t < 10000);
+  if (!rs.length) return null;
+  let w = 0, lat = 0, lon = 0;
+  for (const f of rs) { const k = 1 / Math.max(1, f.acc) ** 2; w += k; lat += f.lat * k; lon += f.lon * k; }
+  return { lat: lat / w, lon: lon / w, acc: Math.min(...rs.map(f => f.acc)), n: rs.length };
+}
+function gpsStart() {
+  if (!navigator.geolocation) { toast('This device has no location service', 6000); return false; }
+  if (gps.on) return true;
+  gps.on = true; gps.centered = false; $('#btnGps').classList.add('on');
+  gps.watch = navigator.geolocation.watchPosition(onFix, onGpsErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  updateGpsBadge(); return true;
+}
+function gpsStop() {
+  if (gps.watch != null) navigator.geolocation.clearWatch(gps.watch);
+  Object.assign(gps, { on: false, watch: null, fix: null, recent: [] });
+  $('#btnGps').classList.remove('on'); updateGpsBadge(); drawPins();
+}
+function onFix(pos) {
+  const c = pos.coords;
+  gps.fix = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, heading: c.heading, speed: c.speed, t: Date.now() };
+  gps.recent.push(gps.fix); if (gps.recent.length > 30) gps.recent.shift();
+  if (curSheet && gpsReady(curSheet)) {
+    const [x, y] = gpsToSheet(curSheet, gps.fix.lat, gps.fix.lon);
+    if (gps.follow || !gps.centered) { gps.centered = true; centerOn(x, y); }
+  }
+  drawPins(); updateGpsBadge();
+}
+function onGpsErr(e) {
+  if (e.code === 1) { toast('Location is blocked. On the iPad: Settings › Privacy & Security › Location Services › Safari Websites › While Using the App.', 12000); gpsStop(); }
+  else if (!gps.fix || Date.now() - gps.fix.t > 30000) toast('Still waiting for a GPS signal. Try outside, away from steel and concrete.', 5000);
+}
+function updateGpsBadge() {
+  const b = $('#gpsBadge');
+  if (!gps.on) { b.hidden = true; return; }
+  b.hidden = false;
+  const sh = curSheet;
+  if (!sh || !gpsReady(sh)) { b.textContent = '🛰 GPS on · finish setup in the side panel'; b.className = 'warn'; return; }
+  if (!gps.fix) { b.textContent = '🛰 Getting a GPS fix…'; b.className = ''; return; }
+  const ft = gps.fix.acc * FT_PER_M;
+  b.textContent = `🛰 You are here ±${fmtFt(ft)}` + (gps.follow ? ' · following' : '');
+  b.className = ft > 60 ? 'warn' : '';
+}
+// the blue dot (called from drawPins)
+function gpsSvg() {
+  const sh = curSheet;
+  let h = '';
+  if (sh && sh.north != null) {   // north arrow in the corner
+    h += `<g class="north" transform="translate(42 ${vrect().height - 46}) rotate(${sh.north})"><circle r="22"/><path d="M0 -17 L7 6 L0 1 L-7 6 Z"/><text y="-24" transform="rotate(${-sh.north} 0 -29)">N</text></g>`;
+  }
+  if (!gps.on || !gps.fix || !gpsReady(sh)) return h;
+  if (sh.anchor) { const [ax, ay] = toScreen(sh.anchor.x * sh.w, sh.anchor.y * sh.h); h += `<g class="anchor" transform="translate(${ax.toFixed(1)} ${ay.toFixed(1)})"><path d="M-7 0H7M0 -7V7"/></g>`; }
+  const [px, py] = gpsToSheet(sh, gps.fix.lat, gps.fix.lon), [sx, sy] = toScreen(px, py);
+  const r = gps.fix.acc * FT_PER_M / sh.ftPerUnit * view.s;
+  h += `<g class="me" transform="translate(${sx.toFixed(1)} ${sy.toFixed(1)})"><circle class="acc" r="${Math.max(10, r).toFixed(1)}"/>`;
+  if (gps.fix.heading != null && !isNaN(gps.fix.heading) && gps.fix.speed > 0.4) h += `<path class="hd" transform="rotate(${(gps.fix.heading + sh.north) % 360})" d="M0 -26 L8 -12 L-8 -12 Z"/>`;
+  h += `<circle class="dot" r="8"/></g>`;
+  return h;
+}
+function myScreenPos() {
+  if (!gps.on || !gps.fix || !gpsReady(curSheet)) return null;
+  const [px, py] = gpsToSheet(curSheet, gps.fix.lat, gps.fix.lon);
+  if (px < 0 || py < 0 || px > curSheet.w || py > curSheet.h) return null;
+  return toScreen(px, py);
+}
+// set the starting point: the user taps where they are standing, we take a GPS fix there
+async function setAnchorAt(cx, cy) {
+  const sh = curSheet, [px, py] = toPage(cx, cy);
+  if (px < 0 || py < 0 || px > sh.w || py > sh.h) { toast('Tap on the drawing itself'); return; }
+  setMode('select');
+  if (!gpsStart()) return;
+  const t0 = Date.now(); gps.recent = gps.recent.filter(f => t0 - f.t < 3000);
+  toast('Hold still, getting a GPS fix…', 20000);
+  // wait up to 12 s for a few readings, stop early once accuracy is good
+  while (Date.now() - t0 < 12000) {
+    await new Promise(r => setTimeout(r, 1000));
+    if (!gps.on) return;
+    const f = avgFix();
+    if (f && Date.now() - t0 > 4000 && f.acc < 10) break;
+  }
+  const f = avgFix();
+  if (!f) { toast('No GPS fix yet. Try again outside or near a window.', 8000); return; }
+  sh.anchor = { x: px / sh.w, y: py / sh.h, lat: f.lat, lon: f.lon, acc: f.acc, t: Date.now() };
+  touch(); gps.centered = false; drawPins(); updateGpsBadge();
+  if (!selId) renderPanel();
+  toast(`Starting point set (GPS ±${fmtFt(f.acc * FT_PER_M)}). Walk around and the blue dot follows you.`, 6000);
+}
+let measurePts = [];
+async function measureTap(cx, cy) {
+  const [px, py] = toPage(cx, cy);
+  measurePts.push([px, py]); drawPins();
+  if (measurePts.length < 2) { $('#modeHint').textContent = 'Now tap the other end'; return; }
+  const [[x1, y1], [x2, y2]] = measurePts, d = Math.hypot(x2 - x1, y2 - y1);
+  setMode('select');
+  const ans = prompt('Real length between the two points?\nExamples: 24\'-6"   30 ft   12.5', '');
+  measurePts = []; drawPins();
+  const ft = parseFeet(ans);
+  if (!ans) return;
+  if (!(ft > 0) || d < 1) { toast('Could not read that length. Try e.g. 24\'-6" or 30', 6000); return; }
+  curSheet.ftPerUnit = ft / d;
+  const src = srcById(curSheet.sourceId);
+  curSheet.scaleLabel = src.type === 'pdf' ? `Measured: 1" = ${(curSheet.ftPerUnit * 72).toFixed(2)}'` : `Measured: ${ft.toFixed(1)} ft over ${Math.round(d)} px`;
+  touch(); renderPanel(); toast('Scale set from your measurement');
+}
+function measureSvg() {
+  if (!measurePts.length) return '';
+  const pts = measurePts.map(([x, y]) => toScreen(x, y));
+  let h = pts.map(([x, y]) => `<circle class="mpt" cx="${x}" cy="${y}" r="6"/>`).join('');
+  if (pts.length === 2) h += `<line class="mline" x1="${pts[0][0]}" y1="${pts[0][1]}" x2="${pts[1][0]}" y2="${pts[1][1]}"/>`;
+  return h;
+}
+function gpsPanelHtml(sh) {
+  const src = srcById(sh.sourceId), isPdf = src.type === 'pdf';
+  const cur = sh.ftPerUnit ? sh.ftPerUnit * 72 : null;
+  const opt = (v, l) => `<option value="${v}" ${cur && Math.abs(cur - v) < 1e-6 ? 'selected' : ''}>${esc(l)}</option>`;
+  const known = [...ARCH_SCALES, ...ENG_SCALES].some(([v]) => cur && Math.abs(cur - v) < 1e-6);
+  return `
+    <h3 style="margin-top:22px">🛰 GPS location</h3>
+    <div class="hint">Set it up once per sheet. Needs an iPad with cellular (Wi-Fi-only iPads have no GPS). Expect ±15 to 30 ft outdoors; it gets poor inside buildings.</div>
+    <label>1. Drawing scale ${sh.ftPerUnit ? '✓' : ''}</label>
+    ${isPdf ? `<select id="gScale" class="sel">
+      <option value="">Not set</option>
+      ${cur && !known ? `<option value="${cur}" selected>${esc(sh.scaleLabel || 'Custom')}</option>` : ''}
+      ${sh.scaleGuess ? opt(sh.scaleGuess.ftPerIn, sh.scaleGuess.label + '  (read from drawing)') : ''}
+      <optgroup label="Architectural">${ARCH_SCALES.map(([v, l]) => opt(v, l)).join('')}</optgroup>
+      <optgroup label="Engineering">${ENG_SCALES.map(([v, l]) => opt(v, l)).join('')}</optgroup>
+    </select>` : `<div class="hint">${esc(sh.scaleLabel || 'Not set yet. This sheet is an image, so measure a known length.')}</div>`}
+    <div class="row" style="margin-top:6px"><button class="btn" id="gMeasure">📏 Measure a known length</button></div>
+    <div class="hint" style="margin-top:4px">Only use the scale if the PDF is full size. If it's a half-size set, or you're unsure, measure a long dimension instead.</div>
+    <label>2. Plan north ${sh.north != null ? '✓' : ''}</label>
+    <div class="row"><input type="number" id="gNorth" min="0" max="359" style="width:80px" placeholder="—" value="${sh.north ?? ''}"> °
+      <button class="btn" data-n="0">↑</button><button class="btn" data-n="90">→</button><button class="btn" data-n="180">↓</button><button class="btn" data-n="270">←</button></div>
+    <div class="hint" style="margin-top:4px">Match the drawing's north arrow (true north if it shows both). The arrow in the corner of the drawing previews it.</div>
+    <label>3. Starting point ${sh.anchor ? '✓' : ''}</label>
+    <button class="btn primary" id="gAnchor">📍 ${sh.anchor ? 'Reset: I\'m standing here' : 'Set: I\'m standing here'}</button>
+    <div class="hint" style="margin-top:4px">${sh.anchor ? `Set ${esc(fmtDate(sh.anchor.t))} (GPS ±${fmtFt(sh.anchor.acc * FT_PER_M)}). If the dot drifts, stand somewhere you can find on the drawing and reset it.` : 'Stand at a spot you can find on the drawing (a corner, door, column), tap this, then tap that spot.'}</div>
+    <div class="row" style="margin-top:12px">${gps.on ? `<button class="btn" id="gStop">Turn GPS off</button><button class="btn ${gps.follow ? 'on' : ''}" id="gFollow">Follow me</button>` : `<button class="btn" id="gStart" ${gpsReady(sh) ? '' : 'disabled'}>Turn GPS on</button>`}</div>`;
+}
+function wireGpsPanel(sh) {
+  if ($('#gScale')) $('#gScale').onchange = e => {
+    const v = parseFloat(e.target.value);
+    sh.ftPerUnit = v ? v / 72 : null; sh.scaleLabel = v ? e.target.selectedOptions[0].textContent : null;
+    touch(); drawPins(); renderPanel();
+  };
+  $('#gMeasure').onclick = () => { measurePts = []; setMode('measure'); };
+  $('#gNorth').oninput = e => { const v = e.target.value.trim(); sh.north = v === '' ? null : ((+v % 360) + 360) % 360; touch(); drawPins(); updateGpsBadge(); };
+  $('#gNorth').onchange = () => renderPanel();
+  panel.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { sh.north = +b.dataset.n; touch(); drawPins(); renderPanel(); updateGpsBadge(); });
+  $('#gAnchor').onclick = () => { gpsStart(); setMode('anchor'); };
+  if ($('#gStart')) $('#gStart').onclick = () => { gpsStart(); renderPanel(); };
+  if ($('#gStop')) $('#gStop').onclick = () => { gpsStop(); renderPanel(); };
+  if ($('#gFollow')) $('#gFollow').onclick = () => { gps.follow = !gps.follow; if (gps.follow) { gps.centered = false; if (gps.fix) onFix({ coords: { latitude: gps.fix.lat, longitude: gps.fix.lon, accuracy: gps.fix.acc, heading: gps.fix.heading, speed: gps.fix.speed } }); } renderPanel(); updateGpsBadge(); };
+}
+$('#btnGps').onclick = () => {
+  if (!curSheet) return;
+  if (gps.on) { gpsStop(); if (!selId) renderPanel(); return; }
+  if (!gpsReady(curSheet)) { select(null); ensureScaleGuess(curSheet).then(() => renderPanel()); gpsStart(); toast('Finish the 3 GPS steps in the side panel', 5000); }
+  else gpsStart();
+  if (!selId) renderPanel();
+};
+$('#gpsBadge').onclick = () => { if (!gpsReady(curSheet)) { select(null); document.body.classList.remove('drawer'); } else { gps.follow = !gps.follow; gps.centered = false; updateGpsBadge(); if (!selId) renderPanel(); } };
+
 
 // ======================================================================
 // side panel
@@ -659,10 +892,8 @@ function renderSheetPanel() {
   panel.innerHTML = `
     ${sh ? `<h3>Sheet</h3>
     <input type="text" id="shName" value="${esc(sh.name)}">
-    <label>Plan north on this sheet (optional)</label>
-    <div class="row"><input type="number" id="shNorth" min="0" max="359" style="width:90px" placeholder="—" value="${sh.north ?? ''}"> <span class="hint">degrees. 0 = north is up, 90 = north points right.</span></div>
-    <div class="hint" style="margin-top:6px">When set, photos that carry the iPad's compass heading aim their pin automatically.</div>
-    <div style="margin-top:14px"><button class="btn danger" id="shDel">Remove this sheet</button></div>` : ''}
+    ${gpsPanelHtml(sh)}
+    <div style="margin-top:22px"><button class="btn danger" id="shDel">Remove this sheet</button></div>` : ''}
     <div class="helpbox"><b>Pinning photos</b><ol>
       <li>Tap <b>📍 Add pin</b>, then tap where you're standing. The camera opens.</li>
       <li>Tap a pin to select it, then drag its white handle to show which way you were looking.</li>
@@ -670,7 +901,8 @@ function renderSheetPanel() {
       <li>On a computer you can drag photos straight onto the drawing.</li></ol></div>`;
   if (!sh) return;
   $('#shName').oninput = e => { sh.name = e.target.value; touch(); renderSheetList(); };
-  $('#shNorth').oninput = e => { const v = e.target.value.trim(); sh.north = v === '' ? null : ((+v % 360) + 360) % 360; touch(); };
+  wireGpsPanel(sh);
+  if (sh.scaleGuess === undefined) ensureScaleGuess(sh).then(() => { if (curSheet === sh && !selId) renderPanel(); });
   $('#shDel').onclick = () => deleteSheet(sh);
 }
 async function deleteSheet(sh) {
@@ -813,7 +1045,7 @@ document.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === 'p' && curSheet) setMode(mode === 'add' ? 'select' : 'add');
   else if (k === 'f') fit();
-  else if (e.key === 'Escape') { if (mode === 'add') setMode('select'); else select(null); }
+  else if (e.key === 'Escape') { if (mode !== 'select') setMode('select'); else select(null); }
   else if ((e.key === 'Delete' || e.key === 'Backspace') && selPin()) deletePin(selPin());
   else if (k === '+' || k === '=') $('#zIn').click();
   else if (k === '-') $('#zOut').click();
@@ -1063,6 +1295,7 @@ function closeProject() {
   urlCache.clear();
   for (const d of pdfCache.values()) d.then(x => x.destroy()).catch(() => { });
   pdfCache.clear(); bmpCache.clear();
+  if (gps.on) gpsStop();
   P = null; curSheet = null; selId = null; setMode('select');
 }
 async function showHome() {
@@ -1114,7 +1347,13 @@ $('#btnNew').onclick = async () => { const fs = await pickFiles($('#fDraw')); if
 $('#btnOpenFile').onclick = async () => { const fs = await pickFiles($('#fProj')); if (fs.length) importProjectFile(fs[0]); };
 const addDraw = async () => { const fs = await pickFiles($('#fDraw')); if (!fs.length) return; const id = await addDrawingFiles(fs); renderSheetList(); if (id) openSheet(id); };
 $('#btnAddDraw').onclick = addDraw; $('#btnAddDraw2').onclick = addDraw;
-$('#btnPin').onclick = () => { if (curSheet) setMode(mode === 'add' ? 'select' : 'add'); };
+$('#btnPin').onclick = () => {
+  if (!curSheet) return;
+  if (mode === 'add') { setMode('select'); return; }
+  const me = myScreenPos();   // GPS running and set up: drop the pin right where you are
+  if (me) { const pin = addPinAt(me[0], me[1]); if (pin) toast('Pin dropped at your GPS spot. Drag it if it is a little off.', 5000); return; }
+  setMode('add');
+};
 $('#btnFit').onclick = () => fit();
 $('#btnSave').onclick = () => saveProjectFile();
 $('#btnPdf').onclick = exportPdf;

@@ -185,3 +185,19 @@ input,textarea{-webkit-user-select:text;user-select:text}
   header .sep{display:none}
   #btnAddDraw{display:none}
 }
+
+/* ---------- GPS ---------- */
+#pins .me .acc{fill:rgba(59,130,246,.15);stroke:rgba(59,130,246,.6);stroke-width:1.5}
+#pins .me .dot{fill:#3b82f6;stroke:#fff;stroke-width:3;filter:drop-shadow(0 1px 3px rgba(0,0,0,.5))}
+#pins .me .hd{fill:#3b82f6}
+#pins .anchor path{stroke:#16a34a;stroke-width:3}
+#pins .north circle{fill:rgba(255,255,255,.9);stroke:#374151;stroke-width:1.5}
+#pins .north path{fill:#dc2626}
+#pins .north text{font:700 12px system-ui;fill:#111;text-anchor:middle;paint-order:stroke;stroke:#fff;stroke-width:3px}
+#pins .mpt{fill:#dc2626;stroke:#fff;stroke-width:2}
+#pins .mline{stroke:#dc2626;stroke-width:3;stroke-dasharray:6 4}
+#gpsBadge{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:#1e3a8a;color:#fff;padding:6px 14px;border-radius:16px;font-size:13px;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.4);white-space:nowrap}
+#gpsBadge.warn{background:#92400e}
+#panel .sel{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:6px;color:var(--text);padding:8px;font-size:15px}
+#panel .row .btn[data-n]{padding:6px 10px;min-height:0}
+.btn[disabled]{opacity:.45;cursor:default}
